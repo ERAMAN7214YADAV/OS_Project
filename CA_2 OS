@@ -1,0 +1,113 @@
+useEffect(() => { 
+    const interval = setInterval(() => { 
+        setNodes((prev) => 
+            prev.map((node) => ({ 
+                ...node, 
+                lastHeartbeat: 
+                    node.status === "online" || node.status === "syncing" 
+                        ? new Date() 
+                        : node.lastHeartbeat, 
+                used: 
+                    node.status !== "offline" 
+                        ? Math.min( 
+                              node.capacity, 
+                              node.used + Math.random() * 2 - 1 
+                          ) 
+                        : node.used, 
+            })) 
+        ); 
+ 
+        setEvents((prev) => 
+            prev.map((event) => ({ 
+                ...event, 
+                progress: 
+                    event.status === "in-progress" 
+                        ? Math.min(100, event.progress + Math.random() * 5) 
+                        : event.progress, 
+                status: event.progress >= 100 ? "completed" : event.status, 
+            })) 
+        ); 
+    }, 2000); 
+ 
+ 
+    return () => clearInterval(interval); 
+}, []);
+
+const simulateNodeFailure = useCallback( 
+    (nodeId: string) => { 
+        // Mark target node as offline 
+        setNodes((prev) => 
+            prev.map((node) => 
+                node.id === nodeId 
+                    ? { ...node, status: "offline" as NodeStatus } 
+                    : node 
+            ) 
+        ); 
+ 
+        // Trigger automatic recovery event 
+        const newEvent: ReplicationEvent = { 
+            id: `event-${Date.now()}`, 
+            type: "recovery", 
+            sourceNode: 
+                nodes.find((n) => n.status === "online" && n.id !== nodeId) 
+                    ?.id || "node-1", 
+            targetNode: 
+                nodes.find((n) => n.status === "online" && n.id !== nodeId) 
+                    ?.id || "node-2", 
+            fileName: "Auto-recovery triggered", 
+            progress: 0, 
+            status: "in-progress", 
+            timestamp: new Date(), 
+        }; 
+        setEvents((prev) => [newEvent, ...prev]); 
+    }, 
+    [nodes] 
+);
+
+function recoverNode(nodeId: string): void { 
+    // Set node status to syncing 
+    updateNodeStatus(nodeId, "syncing"); 
+ 
+    // Find files that need re-replication 
+    const affectedFiles = files.filter((file) => 
+        file.chunks.some((chunk) => chunk.replicas.includes(nodeId)) 
+    ); 
+ 
+    // Trigger re-replication for each affected chunk 
+    affectedFiles.forEach((file) => { 
+        file.chunks.forEach((chunk) => { 
+            if (chunk.replicas.includes(nodeId)) { 
+                const healthyReplicas = chunk.replicas.filter((id) => 
+                    nodes.find((n) => n.id === id && n.status === "online") 
+                ); 
+ 
+                if (healthyReplicas.length < 3) { 
+                    const sourceNode = healthyReplicas[0]; 
+                    replicateChunk(chunk.id, sourceNode, nodeId); 
+                } 
+            } 
+        }); 
+    }); 
+ 
+    // Mark node as online after sync 
+    setTimeout(() => updateNodeStatus(nodeId, "online"), 3000); 
+}
+
+function calculateReplicationHealth(): number { 
+    let healthyChunks = 0; 
+    let totalChunks = 0; 
+ 
+    files.forEach((file) => { 
+        file.chunks.forEach((chunk) => { 
+            totalChunks++; 
+            const onlineReplicas = chunk.replicas.filter((nodeId) => 
+                nodes.find((n) => n.id === nodeId && n.status === "online") 
+            );
+            // Chunk is healthy if it has 3+ replicas online 
+if (onlineReplicas.length >= 3) { 
+healthyChunks++; 
+} 
+}); 
+}); 
+return totalChunks > 0 ? (healthyChunks / totalChunks) * 100 : 100; 
+}
